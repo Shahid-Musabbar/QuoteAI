@@ -25,10 +25,7 @@ from typing import Dict, Any, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain.agents import create_tool_calling_agent, AgentExecutor
-
-from dotenv import load_dotenv
-load_dotenv()  # Load environment variables from .env file if present
+from langchain.agents import create_agent, AgentExecutor
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +119,7 @@ def build_agent(llm: ChatOpenAI, tools: list, system_prompt: str) -> AgentExecut
         ("human", "{input}"),
         MessagesPlaceholder("agent_scratchpad"),
     ])
-    agent = create_tool_calling_agent(llm, tools, prompt)
+    agent = create_agent(llm, tools, prompt)
     return AgentExecutor(agent=agent, tools=tools, verbose=True)
 
 
