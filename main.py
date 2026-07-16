@@ -50,6 +50,10 @@ class RFPSimulationResponse(BaseModel):
     human_override_price: Optional[float] = None
     approved: Optional[bool] = None
 
+@app.get("/")
+def root():
+    return {"message": "RFP Pricing Agent API is running. Use /start or /rfp-simulation endpoints."}
+
 
 # ---------------------------------------------------------------------------
 # /start — dummy mailbox check
