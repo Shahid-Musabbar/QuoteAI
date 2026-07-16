@@ -3,8 +3,15 @@ RFP Pricing Multi-Agent System — LangChain starter (single file)
 =================================================================
 
 Flow implemented here:
-  Mailbox -> RFP Classifier -> [ERP | Analyzer | Cash Flow | Target] (parallel)
-          -> Quote & Report Agent (synthesizer) -> CFO/Sales review (human-in-loop)
+  Mailbox -> RFP Classifier -> Quote & Report MANAGER agent
+                                  (tools: ERP | Analyzer | Cash Flow | Target subagents)
+          -> CFO/Sales review (human-in-loop)
+
+The manager agent is a normal `create_agent` tool-calling agent. Its "tools" are
+themselves full subagents (ERP costing, market analyzer, cash flow, sales target) —
+each one built with `create_agent` and wrapped as a single callable tool. The
+manager decides when to call each subagent, gathers their findings, and produces
+the final quote + report.
 
 This is a ROUGH STARTING POINT, not production code. All data-fetching tools
 below are mocked — swap them out for real ERP/CRM/DB/API calls when ready.
@@ -12,28 +19,33 @@ below are mocked — swap them out for real ERP/CRM/DB/API calls when ready.
 Setup:
     pip install langchain langchain-openai langchain-core
     export OPENAI_API_KEY="sk-..."
-    python rfp_pricing_agents.py
+    python agents.py
 
 Swap models: set env var LLM_MODEL (defaults to "gpt-4o-mini").
 """
 
 import os
 import json
-from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain.agents import create_agent, AgentExecutor
+from langchain_core.messages import ToolMessage
+from langchain_core.prompts import ChatPromptTemplate
+from langchain.agents import create_agent
+
+from dotenv import load_dotenv
+load_dotenv()  # Load environment variables from .env file if present
+
+from pydantic import BaseModel, Field
 
 
 # ---------------------------------------------------------------------------
 # LLM
 # ---------------------------------------------------------------------------
 
-def get_llm(temperature: float = 0) -> ChatOpenAI:
-    return ChatOpenAI(model=os.getenv("LLM_MODEL", "gpt-4o-mini"), temperature=temperature)
+# llm = ChatOpenAI(model="gpt-5-nano")
+llm = ChatOpenAI(model="gpt-5-mini")
 
 
 # ---------------------------------------------------------------------------
@@ -110,86 +122,136 @@ def get_sales_targets() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Generic tool-calling agent factory
-# ---------------------------------------------------------------------------
-
-def build_agent(llm: ChatOpenAI, tools: list, system_prompt: str) -> AgentExecutor:
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", system_prompt),
-        ("human", "{input}"),
-        MessagesPlaceholder("agent_scratchpad"),
-    ])
-    agent = create_agent(llm, tools, prompt)
-    return AgentExecutor(agent=agent, tools=tools, verbose=True)
-
-
-# ---------------------------------------------------------------------------
 # Step 1: RFP Classifier
 # ---------------------------------------------------------------------------
 
-def classify_rfp(llm: ChatOpenAI, email_text: str) -> bool:
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", "You classify whether an email is a Request for Proposal (RFP) or quote request. "
-                   "Respond with only the single word YES or NO."),
-        ("human", "{email}"),
-    ])
-    chain = prompt | llm
-    result = chain.invoke({"email": email_text})
-    return "YES" in result.content.upper()
+def classify_rfp(email_text: str) -> bool:
+    print("=== CLASSIFYING EMAIL ===\n")
+    print(email_text)
+    prompt = f"""You classify whether an email is a Request for Proposal (RFP) or quote request. "
+    "Respond with only the single word YES or NO.{email_text}"""
+    llm = "openai:gpt-5-mini"
+    agent = create_agent(
+        model=llm,
+        tools=[],
+        system_prompt=prompt,
+    )
+    result = agent.invoke({"email": email_text})
+    print("RFP Classifier result:", result["messages"][-1].content)
+    return "YES" in result["messages"][-1].content.upper()
 
 
 # ---------------------------------------------------------------------------
-# Step 2: The four parallel agents
+# Step 2: Subagents, each wrapped as a single tool the manager agent can call.
+# Everything is built once at module load time — no per-request factories.
 # ---------------------------------------------------------------------------
 
-def build_erp_agent(llm):
-    return build_agent(
-        llm,
-        [get_material_and_labor_cost],
-        "You are the ERP costing agent. Given a product, find and summarize the full "
-        "production cost breakdown (material, labor, machinery).",
-    )
+erp_subagent = create_agent(
+    model=llm,
+    tools=[get_material_and_labor_cost],
+    system_prompt="You are the ERP costing agent. Given a product, find and summarize the full "
+                  "production cost breakdown (material, labor, machinery).",
+)
+
+analyzer_subagent = create_agent(
+    model=llm,
+    tools=[get_competitor_pricing, get_past_pricing],
+    system_prompt="You are the market analyzer agent. Research competitor pricing and past pricing "
+                  "for the given product/customer (including any prior project prices with this same "
+                  "customer), and summarize a fair market price range.",
+)
+
+cashflow_subagent = create_agent(
+    model=llm,
+    tools=[get_cash_flow_status, recommend_payment_terms],
+    system_prompt="You are the cash flow agent. Assess whether the company can take on this project "
+                  "given current cash flow, and recommend payment terms.",
+)
+
+target_subagent = create_agent(
+    model=llm,
+    tools=[get_sales_targets],
+    system_prompt="You are the target agent. Given sales/profitability targets, recommend how this "
+                  "quote should be priced to help hit targets while respecting minimum margin.",
+)
 
 
-def build_analyzer_agent(llm):
-    return build_agent(
-        llm,
-        [get_competitor_pricing, get_past_pricing],
-        "You are the market analyzer agent. Research competitor pricing and past pricing "
-        "for the given product/customer, and summarize a fair market price range.",
-    )
+@tool
+def erp_costing_agent(query: str) -> str:
+    """Consult the ERP costing subagent for the full production cost breakdown
+    (material, labor, machinery cost) of a product."""
+    result = erp_subagent.invoke({"messages": [{"role": "user", "content": query}]})
+    return result["messages"][-1].content
 
 
-def build_cashflow_agent(llm):
-    return build_agent(
-        llm,
-        [get_cash_flow_status, recommend_payment_terms],
-        "You are the cash flow agent. Assess whether the company can take on this project "
-        "given current cash flow, and recommend payment terms.",
-    )
+@tool
+def market_analyzer_agent(query: str) -> str:
+    """Consult the market analyzer subagent for competitor pricing, past pricing on this
+    product, and past pricing for this specific customer."""
+    result = analyzer_subagent.invoke({"messages": [{"role": "user", "content": query}]})
+    return result["messages"][-1].content
 
 
-def build_target_agent(llm):
-    return build_agent(
-        llm,
-        [get_sales_targets],
-        "You are the target agent. Given sales/profitability targets, recommend how this "
-        "quote should be priced to help hit targets while respecting minimum margin.",
-    )
+@tool
+def cash_flow_agent(query: str) -> str:
+    """Consult the cash flow subagent for project viability given current cash flow,
+    and a recommended payment term structure for the client."""
+    result = cashflow_subagent.invoke({"messages": [{"role": "user", "content": query}]})
+    return result["messages"][-1].content
+
+
+@tool
+def sales_target_agent(query: str) -> str:
+    """Consult the sales target subagent for current monthly/yearly targets and minimum
+    margin, and a pricing recommendation to help hit them."""
+    result = target_subagent.invoke({"messages": [{"role": "user", "content": query}]})
+    return result["messages"][-1].content
+
+
+# Maps each subagent tool's name back to a friendly key for the API response.
+TOOL_NAME_TO_KEY = {
+    "erp_costing_agent": "erp",
+    "market_analyzer_agent": "analyzer",
+    "cash_flow_agent": "cashflow",
+    "sales_target_agent": "target",
+}
 
 
 # ---------------------------------------------------------------------------
-# Step 3: Quote & Report Agent (synthesizer)
+# Step 3: Quote & Report MANAGER agent — orchestrates the four subagent tools
+# and synthesizes their findings into a final quote.
 # ---------------------------------------------------------------------------
 
-def build_quote_agent(llm: ChatOpenAI):
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", "You are the Quote & Report agent. You receive structured insights from the "
-                   "ERP, Analyzer, Cash flow, and Target agents. Recommend a final price for the "
-                   "customer with a clear rationale, then produce a short report."),
-        ("human", "{input}"),
-    ])
-    return prompt | llm
+class FinalQuoteReport(BaseModel):
+    "Final report returned by the Quote & Report manager agent after calling all four subagents."
+    recommended_price: float = Field(description="The recommended final price for the RFP")
+    rationale: str = Field(description="Summary of the reasoning behind the recommended price, including key insights from each subagent")
+    suggested_payment_terms: str = Field(description="Recommended payment terms for the client")
+    risk_flags: Optional[str] = Field(None, description="Any potential risks associated with the quote")
+
+quote_manager_agent = create_agent(
+    model=llm,
+    tools=[erp_costing_agent, market_analyzer_agent, cash_flow_agent, sales_target_agent],
+    system_prompt=(
+        "You are the Quote & Report manager agent for an RFP pricing desk. For every request you "
+        "MUST call all four tools exactly once each — erp_costing_agent, market_analyzer_agent, "
+        "cash_flow_agent, and sales_target_agent — to gather cost, market, cash-flow, and target "
+        "insights before answering. Once you have all four results, respond with a final report "
+        "containing: 1) Recommended final price  2) Rationale  3) Suggested payment terms  "
+        "4) Any risk flags."
+    ),
+    response_format=FinalQuoteReport
+)
+
+
+def extract_tool_outputs(messages: list) -> Dict[str, str]:
+    """Pull each subagent tool's raw output out of the manager agent's message history."""
+    outputs: Dict[str, str] = {}
+    for message in messages:
+        if isinstance(message, ToolMessage):
+            key = TOOL_NAME_TO_KEY.get(message.name, message.name)
+            outputs[key] = message.content
+    return outputs
 
 
 # ---------------------------------------------------------------------------
@@ -198,49 +260,48 @@ def build_quote_agent(llm: ChatOpenAI):
 
 def run_pricing_workflow(
     email_text: str,
-    product_name: str,
-    customer_name: str,
-    order_value_estimate: float,
+    # product_name: str,
+    # customer_name: str,
+    # order_value_estimate: float,
 ) -> Dict[str, Any]:
-    llm = get_llm()
-
-    if not classify_rfp(llm, email_text):
+    if not classify_rfp(email_text):
         return {"status": "ignored", "reason": "Not an RFP"}
 
-    erp_agent = build_erp_agent(llm)
-    analyzer_agent = build_analyzer_agent(llm)
-    cashflow_agent = build_cashflow_agent(llm)
-    target_agent = build_target_agent(llm)
-
-    tasks = {
-        "erp": (erp_agent, f"Get the full cost breakdown to manufacture: {product_name}"),
-        "analyzer": (analyzer_agent, f"Research competitor and past pricing for {product_name}, customer: {customer_name}"),
-        "cashflow": (cashflow_agent, f"Assess viability and recommend payment terms for an order worth approx {order_value_estimate}"),
-        "target": (target_agent, f"Given current targets, how should we price {product_name} to stay on track for margin and revenue goals?"),
-    }
-
-    results: Dict[str, Any] = {}
-    # Run the 4 agents concurrently — they don't depend on each other's output.
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {name: executor.submit(agent.invoke, {"input": query}) for name, (agent, query) in tasks.items()}
-        for name, future in futures.items():
-            results[name] = future.result()["output"]
-
-    quote_agent = build_quote_agent(llm)
-    synthesis_input = (
-        f"Product: {product_name}\nCustomer: {customer_name}\n\n"
-        f"ERP agent findings:\n{results['erp']}\n\n"
-        f"Analyzer agent findings:\n{results['analyzer']}\n\n"
-        f"Cash flow agent findings:\n{results['cashflow']}\n\n"
-        f"Target agent findings:\n{results['target']}\n\n"
-        "Produce: 1) Recommended final price  2) Rationale  3) Suggested payment terms  4) Any risk flags."
+    class ExtractedInfo(BaseModel):
+        product_name: str = Field(..., description="Product being quoted")
+        customer_name: str = Field(..., description="Customer/company name")
+        
+    info_extracter = create_agent(
+        model=llm,
+        tools=[],
+        system_prompt=(
+            "You are an information extraction agent. Given an RFP email, extract the product name(or product itself), "
+            "customer name, and rough estimated order value. Respond in JSON format with keys: "
+            "'product_name', 'customer_name', 'order_value_estimate'. If any of these cannot be determined,give whatever you know about it and if nothing is known, return null for that key."
+        ),
+        response_format=ExtractedInfo
     )
-    final = quote_agent.invoke({"input": synthesis_input})
+
+    # extracted_info = info_extracter.invoke({"messages": [{"role": "user", "content": email_text}]})
+    # product_name = extracted_info.product_name
+    # customer_name = extracted_info.customer_name
+    
+    product_name = "steel bracket"  # Hardcoded for now; replace with extracted_info.product_name
+    customer_name = "Acme Manufacturing"  # Hardcoded for now; replace with extracted
+
+    request = (
+        f"Product: {product_name}\n"
+        f"Customer: {customer_name}\n"
+        "Gather cost, market, cash-flow, and target insights using your tools, then produce the "
+        "final quote and report."
+    )
+    result = quote_manager_agent.invoke({"messages": [{"role": "user", "content": request}]})
+    messages = result["messages"]
 
     return {
         "status": "quoted",
-        "agent_outputs": results,
-        "final_report": final.content,
+        "agent_outputs": extract_tool_outputs(messages),
+        "final_report": messages[-1].content,
     }
 
 
@@ -264,15 +325,18 @@ def cfo_review(workflow_result: dict, override_price: Optional[float] = None) ->
 
 if __name__ == "__main__":
     sample_email = (
-        "Hi team, we'd like to request a formal quote/proposal for 5000 units of steel brackets "
-        "for our upcoming assembly line project. Please send pricing and terms."
+        "Hi team, we are Acme Manufacturing and we'd like to request a formal quote/proposal for 5000 units of steel brackets "
+        "for our upcoming assembly line project. Please send pricing and terms. Thanks!"
     )
+    print("=== SAMPLE EMAIL ===\n")
+    print(sample_email)
+    print("\n=== RUNNING PRICING WORKFLOW ===\n")
 
     result = run_pricing_workflow(
         email_text=sample_email,
-        product_name="steel bracket",
-        customer_name="Acme Manufacturing",
-        order_value_estimate=25000,
+        # product_name="steel bracket",
+        # customer_name="Acme Manufacturing",
+        # order_value_estimate=25000,
     )
 
     if result["status"] == "ignored":

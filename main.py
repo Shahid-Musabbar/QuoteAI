@@ -15,11 +15,19 @@ Requires rfp_pricing_agents.py in the same directory.
 from typing import Optional
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from agents import run_pricing_workflow, cfo_review, classify_rfp, get_llm
+from agents import run_pricing_workflow, cfo_review
 
 app = FastAPI(title="RFP Pricing Agent API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ---------------------------------------------------------------------------
@@ -28,10 +36,10 @@ app = FastAPI(title="RFP Pricing Agent API", version="0.1.0")
 
 class RFPSimulationRequest(BaseModel):
     email_text: str = Field(..., description="Raw RFP email content")
-    product_name: str = Field(..., description="Product being quoted")
-    customer_name: str = Field(..., description="Customer/company name")
-    order_value_estimate: float = Field(..., description="Rough estimated order value, used for cash flow/payment terms")
-    override_price: Optional[float] = Field(None, description="Optional CFO/sales rep price override")
+    # product_name: str = Field(..., description="Product being quoted")
+    # customer_name: str = Field(..., description="Customer/company name")
+    # order_value_estimate: float = Field(..., description="Rough estimated order value, used for cash flow/payment terms")
+    # override_price: Optional[float] = Field(None, description="Optional CFO/sales rep price override")
 
 
 class RFPSimulationResponse(BaseModel):
@@ -70,15 +78,15 @@ def start():
 def rfp_simulation(payload: RFPSimulationRequest):
     result = run_pricing_workflow(
         email_text=payload.email_text,
-        product_name=payload.product_name,
-        customer_name=payload.customer_name,
-        order_value_estimate=payload.order_value_estimate,
+        # product_name=payload.product_name,
+        # customer_name=payload.customer_name,
+        # order_value_estimate=payload.order_value_estimate,
     )
 
     if result["status"] == "ignored":
         return RFPSimulationResponse(status="ignored", reason=result["reason"])
 
-    final_result = cfo_review(result, override_price=payload.override_price)
+    final_result = cfo_review(result)
 
     return RFPSimulationResponse(
         status=final_result["status"],
