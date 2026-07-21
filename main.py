@@ -2,8 +2,13 @@
 FastAPI backend for the RFP pricing multi-agent system.
 
 Endpoints:
-  POST /start            -> dummy mailbox check (placeholder for real IMAP/Graph API polling)
-  POST /rfp-simulation    -> manually feed in an RFP email and run the full agent pipeline
+  GET  /auth/google/login       -> start Google OAuth (Gmail read-only) consent
+  GET  /auth/google/callback    -> OAuth callback, creates session
+  GET  /auth/me                 -> current signed-in user
+  POST /auth/logout             -> clear session
+  GET  /gmail/messages          -> list signed-in user's recent inbox messages
+  POST /gmail/messages/{id}/process -> run one Gmail message through the agent pipeline
+  POST /rfp-simulation           -> manually feed in an RFP email and run the full agent pipeline
 
 Run:
     pip install fastapi uvicorn
@@ -12,22 +17,46 @@ Run:
 Requires rfp_pricing_agents.py in the same directory.
 """
 
+import os
 from typing import Optional
+
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.middleware.sessions import SessionMiddleware
 
 from agents import run_pricing_workflow, cfo_review
+import auth
+import gmail
+from db import init_db
+
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 
 app = FastAPI(title="RFP Pricing Agent API", version="0.1.0")
 
+init_db()
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.environ["SESSION_SECRET_KEY"],
+    same_site="lax",
+    https_only=False,
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[FRONTEND_URL],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(auth.router)
+app.include_router(gmail.router)
 
 
 # ---------------------------------------------------------------------------
@@ -52,26 +81,7 @@ class RFPSimulationResponse(BaseModel):
 
 @app.get("/")
 def root():
-    return {"message": "RFP Pricing Agent API is running. Use /start or /rfp-simulation endpoints."}
-
-
-# ---------------------------------------------------------------------------
-# /start — dummy mailbox check
-# ---------------------------------------------------------------------------
-
-@app.post("/start")
-def start():
-    """
-    Placeholder for the real trigger: poll the mailbox (IMAP / Outlook Graph API / Gmail API)
-    for new mail, and for each new message run classify_rfp() to decide whether to kick off
-    the pricing workflow. Currently just returns a mocked "no new mail" response.
-    """
-    # TODO: replace with real mailbox polling logic
-    return {
-        "status": "checked",
-        "new_mail_found": False,
-        "message": "Mailbox check is currently mocked — no real inbox connected yet.",
-    }
+    return {"message": "RFP Pricing Agent API is running. Use /gmail/messages or /rfp-simulation endpoints."}
 
 
 # ---------------------------------------------------------------------------

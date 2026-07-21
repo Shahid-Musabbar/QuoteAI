@@ -7,3 +7,9 @@ fastapi
 uvicorn
 
 pydantic
+
+sqlalchemy
+google-auth
+google-auth-oauthlib
+google-api-python-client
+itsdangerous
