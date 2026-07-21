@@ -36,12 +36,6 @@ from db import init_db
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 
-# Frontend and backend on different domains (Vercel + Railway) means the session
-# cookie is genuinely cross-site, so it needs SameSite=None + Secure (HTTPS-only).
-# In local dev, frontend/backend are same-site (same host, different ports), where
-# SameSite=None is unnecessary and Secure would block the cookie over plain HTTP.
-IS_CROSS_SITE_DEPLOYMENT = FRONTEND_URL.startswith("https://")
-
 app = FastAPI(title="RFP Pricing Agent API", version="0.1.0")
 
 init_db()
@@ -49,8 +43,8 @@ init_db()
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ["SESSION_SECRET_KEY"],
-    same_site="none" if IS_CROSS_SITE_DEPLOYMENT else "lax",
-    https_only=IS_CROSS_SITE_DEPLOYMENT,
+    same_site="lax",
+    https_only=False,
 )
 
 app.add_middleware(
