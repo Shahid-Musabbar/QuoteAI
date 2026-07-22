@@ -36,6 +36,12 @@ from db import init_db
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 
+# Frontend (Vercel) and backend (Railway) live on different domains in production,
+# so the session cookie must be SameSite=None; Secure to survive cross-site fetches.
+# Locally frontend/backend are both http://localhost, where SameSite=None; Secure
+# cookies get dropped by the browser, so Lax + non-secure is required there instead.
+IS_PRODUCTION = FRONTEND_URL.startswith("https://")
+
 app = FastAPI(title="RFP Pricing Agent API", version="0.1.0")
 
 init_db()
@@ -43,8 +49,8 @@ init_db()
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ["SESSION_SECRET_KEY"],
-    same_site="lax",
-    https_only=False,
+    same_site="none" if IS_PRODUCTION else "lax",
+    https_only=IS_PRODUCTION,
 )
 
 app.add_middleware(
