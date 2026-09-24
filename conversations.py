@@ -22,6 +22,33 @@ class CreateConversationRequest(BaseModel):
     gmail_message_id: Optional[str] = Field(None, description="Gmail message id (source=gmail)")
 
 
+class CreateTurnRequest(BaseModel):
+    instruction_text: str
+
+
+def _stub_turn_result(instruction_text: str) -> dict:
+    """TEMPORARY: acknowledges the instruction without actually re-pricing or answering
+    anything, so the chat composer is functional end-to-end while the real router/
+    pricing-engine logic (agents.py, being built separately) isn't wired in yet.
+    TODO: replace with a call to agents.run_turn_workflow(conversation_id, instruction_text)
+    once that lands — see plan file §2c/§4/§7 Phase 2."""
+    return {
+        "status": "answered",
+        "router_decision": "unsupported",
+        "steps": [
+            {
+                "agent_name": "router",
+                "step_type": "llm",
+                "input": {"instruction_text": instruction_text},
+                "output": (
+                    f'Got it — noted: "{instruction_text}". The real router/re-pricing logic '
+                    "isn't wired in yet, so nothing was changed on the quote."
+                ),
+            }
+        ],
+    }
+
+
 def _derive_title(product_name: Optional[str], customer_name: Optional[str], email_text: str) -> str:
     if product_name and customer_name:
         return f"{customer_name} — {product_name}"
@@ -42,7 +69,8 @@ def _persist_run(
         turn_index=turn_index,
         role=role,
         instruction_text=instruction_text,
-        status="completed" if result["status"] == "quoted" else "failed",
+        router_decision=result.get("router_decision"),
+        status="failed" if result["status"] == "error" else "completed",
     )
     db.add(turn)
     db.flush()
@@ -225,3 +253,34 @@ def create_conversation(
     _persist_run(db, conversation, turn_index=0, role="user", instruction_text=email_text, result=result)
 
     return get_conversation(conversation.id, user=user, db=db)
+
+
+@router.post("/{conversation_id}/turns")
+def create_turn(
+    conversation_id: int,
+    payload: CreateTurnRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(Conversation).filter_by(id=conversation_id, user_id=user.id).first()
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    next_index = db.query(Turn).filter_by(conversation_id=conversation.id).count()
+
+    # TODO: swap for `agents.run_turn_workflow(conversation.id, payload.instruction_text)`
+    # once the router/pricing-engine refactor lands (see _stub_turn_result docstring above).
+    result = _stub_turn_result(payload.instruction_text)
+
+    turn = _persist_run(
+        db,
+        conversation,
+        turn_index=next_index,
+        role="user",
+        instruction_text=payload.instruction_text,
+        result=result,
+    )
+
+    steps = db.query(Step).filter_by(turn_id=turn.id).order_by(Step.step_index).all()
+    artifacts = db.query(QuoteArtifact).filter_by(conversation_id=conversation.id, turn_id=turn.id).all()
+    return _turn_detail(turn, steps, artifacts)
