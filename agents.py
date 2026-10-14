@@ -3,9 +3,13 @@ RFP Pricing Multi-Agent System — LangChain starter (single file)
 =================================================================
 
 Flow implemented here:
-  Mailbox -> RFP Classifier -> Quote & Report MANAGER agent
+  Mailbox -> RFP Classifier -> Extractor -> Quote & Report MANAGER agent
                                   (tools: ERP | Analyzer | Cash Flow | Target subagents)
-          -> CFO/Sales review (human-in-loop)
+          -> human review (pending, actioned by the conversations API)
+
+`run_pricing_workflow` returns a list of step records (agent_name/step_type/input/output)
+alongside the final report, so the caller can persist one `Step` row per step for the
+conversation's timeline UI — see conversations.py.
 
 The manager agent is a normal `create_agent` tool-calling agent. Its "tools" are
 themselves full subagents (ERP costing, market analyzer, cash flow, sales target) —
@@ -125,20 +129,21 @@ def get_sales_targets() -> str:
 # Step 1: RFP Classifier
 # ---------------------------------------------------------------------------
 
-def classify_rfp(email_text: str) -> bool:
-    print("=== CLASSIFYING EMAIL ===\n")
-    print(email_text)
-    prompt = f"""You classify whether an email is a Request for Proposal (RFP) or quote request. "
-    "Respond with only the single word YES or NO.{email_text}"""
-    llm = "openai:gpt-5-mini"
-    agent = create_agent(
-        model=llm,
-        tools=[],
-        system_prompt=prompt,
-    )
-    result = agent.invoke({"email": email_text})
-    print("RFP Classifier result:", result["messages"][-1].content)
-    return "YES" in result["messages"][-1].content.upper()
+classifier_agent = create_agent(
+    model=llm,
+    tools=[],
+    system_prompt=(
+        "You classify whether an email is a Request for Proposal (RFP) or quote request. "
+        "Respond with only the single word YES or NO."
+    ),
+)
+
+
+def classify_rfp(email_text: str) -> tuple[bool, str]:
+    """Returns (is_rfp, raw_classifier_output) so callers can record the step."""
+    result = classifier_agent.invoke({"messages": [{"role": "user", "content": email_text}]})
+    raw = result["messages"][-1].content
+    return "YES" in raw.upper(), raw
 
 
 # ---------------------------------------------------------------------------
@@ -244,50 +249,78 @@ quote_manager_agent = create_agent(
 )
 
 
-def extract_tool_outputs(messages: list) -> Dict[str, str]:
-    """Pull each subagent tool's raw output out of the manager agent's message history."""
-    outputs: Dict[str, str] = {}
+class ExtractedInfo(BaseModel):
+    product_name: str = Field(..., description="Product being quoted")
+    customer_name: str = Field(..., description="Customer/company name")
+
+
+info_extractor_agent = create_agent(
+    model=llm,
+    tools=[],
+    system_prompt=(
+        "You are an information extraction agent. Given an RFP email, extract the product name "
+        "(or product itself) and customer name. If either cannot be determined, give your best "
+        "guess based on what's in the email."
+    ),
+    response_format=ExtractedInfo,
+)
+
+
+def extract_step_records(messages: list) -> list[Dict[str, Any]]:
+    """Turn the manager agent's message history into one step record per subagent tool call,
+    carrying both the query the manager sent it (input) and what it returned (output)."""
+    tool_call_args: Dict[str, Any] = {}
+    for message in messages:
+        for tool_call in getattr(message, "tool_calls", None) or []:
+            tool_call_args[tool_call["id"]] = tool_call.get("args", {})
+
+    steps: list[Dict[str, Any]] = []
     for message in messages:
         if isinstance(message, ToolMessage):
             key = TOOL_NAME_TO_KEY.get(message.name, message.name)
-            outputs[key] = message.content
-    return outputs
+            steps.append(
+                {
+                    "agent_name": key,
+                    "step_type": "llm",
+                    "input": tool_call_args.get(message.tool_call_id, {}),
+                    "output": message.content,
+                }
+            )
+    return steps
 
 
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
 
-def run_pricing_workflow(
-    email_text: str,
-    # product_name: str,
-    # customer_name: str,
-    # order_value_estimate: float,
-) -> Dict[str, Any]:
-    if not classify_rfp(email_text):
-        return {"status": "ignored", "reason": "Not an RFP"}
+def run_pricing_workflow(email_text: str) -> Dict[str, Any]:
+    steps: list[Dict[str, Any]] = []
 
-    class ExtractedInfo(BaseModel):
-        product_name: str = Field(..., description="Product being quoted")
-        customer_name: str = Field(..., description="Customer/company name")
-        
-    info_extracter = create_agent(
-        model=llm,
-        tools=[],
-        system_prompt=(
-            "You are an information extraction agent. Given an RFP email, extract the product name(or product itself), "
-            "customer name, and rough estimated order value. Respond in JSON format with keys: "
-            "'product_name', 'customer_name', 'order_value_estimate'. If any of these cannot be determined,give whatever you know about it and if nothing is known, return null for that key."
-        ),
-        response_format=ExtractedInfo
+    is_rfp, classifier_raw = classify_rfp(email_text)
+    steps.append(
+        {
+            "agent_name": "classifier",
+            "step_type": "llm",
+            "input": {"email_text": email_text},
+            "output": {"is_rfp": is_rfp, "raw": classifier_raw},
+        }
     )
+    if not is_rfp:
+        return {"status": "ignored", "reason": "Not an RFP", "steps": steps}
 
-    # extracted_info = info_extracter.invoke({"messages": [{"role": "user", "content": email_text}]})
-    # product_name = extracted_info.product_name
-    # customer_name = extracted_info.customer_name
-    
-    product_name = "steel bracket"  # Hardcoded for now; replace with extracted_info.product_name
-    customer_name = "Acme Manufacturing"  # Hardcoded for now; replace with extracted
+    extracted_info: ExtractedInfo = info_extractor_agent.invoke(
+        {"messages": [{"role": "user", "content": email_text}]}
+    )["structured_response"]
+    product_name = extracted_info.product_name
+    customer_name = extracted_info.customer_name
+    steps.append(
+        {
+            "agent_name": "extractor",
+            "step_type": "llm",
+            "input": {"email_text": email_text},
+            "output": {"product_name": product_name, "customer_name": customer_name},
+        }
+    )
 
     request = (
         f"Product: {product_name}\n"
@@ -297,26 +330,38 @@ def run_pricing_workflow(
     )
     result = quote_manager_agent.invoke({"messages": [{"role": "user", "content": request}]})
     messages = result["messages"]
+    steps.extend(extract_step_records(messages))
+
+    final_report_text = messages[-1].content
+    structured: Optional[FinalQuoteReport] = result.get("structured_response")
+    steps.append(
+        {
+            "agent_name": "quote_manager",
+            "step_type": "llm",
+            "input": {"product_name": product_name, "customer_name": customer_name},
+            "output": final_report_text,
+        }
+    )
+    steps.append(
+        {
+            "agent_name": "human_review",
+            "step_type": "human",
+            "input": None,
+            "output": {"status": "pending"},
+        }
+    )
 
     return {
         "status": "quoted",
-        "agent_outputs": extract_tool_outputs(messages),
-        "final_report": messages[-1].content,
+        "product_name": product_name,
+        "customer_name": customer_name,
+        "final_report": final_report_text,
+        "recommended_price": structured.recommended_price if structured else None,
+        "rationale": structured.rationale if structured else None,
+        "suggested_payment_terms": structured.suggested_payment_terms if structured else None,
+        "risk_flags": structured.risk_flags if structured else None,
+        "steps": steps,
     }
-
-
-# ---------------------------------------------------------------------------
-# Human-in-the-loop stub — CFO / sales rep review before sending
-# ---------------------------------------------------------------------------
-
-def cfo_review(workflow_result: dict, override_price: Optional[float] = None) -> dict:
-    """Simulate the CFO/sales rep reviewing the AI suggestion and optionally overriding it."""
-    if workflow_result.get("status") != "quoted":
-        return workflow_result
-    if override_price is not None:
-        workflow_result["human_override_price"] = override_price
-    workflow_result["approved"] = True
-    return workflow_result
 
 
 # ---------------------------------------------------------------------------
@@ -332,16 +377,13 @@ if __name__ == "__main__":
     print(sample_email)
     print("\n=== RUNNING PRICING WORKFLOW ===\n")
 
-    result = run_pricing_workflow(
-        email_text=sample_email,
-        # product_name="steel bracket",
-        # customer_name="Acme Manufacturing",
-        # order_value_estimate=25000,
-    )
+    result = run_pricing_workflow(email_text=sample_email)
 
     if result["status"] == "ignored":
         print("Email ignored:", result["reason"])
     else:
-        final_result = cfo_review(result)
         print("\n=== FINAL REPORT ===\n")
-        print(final_result["final_report"])
+        print(result["final_report"])
+        print("\n=== STEPS ===\n")
+        for step in result["steps"]:
+            print(f"- [{step['step_type']}] {step['agent_name']}")
