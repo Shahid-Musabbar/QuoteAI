@@ -10,6 +10,7 @@ Endpoints:
   GET  /conversations           -> list signed-in user's RFQ conversations
   GET  /conversations/{id}      -> one conversation's full turn/step timeline
   POST /conversations           -> create a conversation from a pasted email or a Gmail message
+  POST /conversations/{id}/turns -> send a follow-up chat instruction to a conversation
 
 Run:
     pip install fastapi uvicorn
