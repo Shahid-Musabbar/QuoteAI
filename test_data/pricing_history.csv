@@ -1,0 +1,15 @@
+quote_id,customer,product,quantity,unit_price,currency,quoted_on,outcome,discount_pct,payment_terms
+Q-1001,Acme Manufacturing,Steel Bracket,2000,10.25,USD,2025-11-02,won,0,net-30
+Q-1002,Acme Manufacturing,Hex Bolt M8,50000,0.58,USD,2026-01-18,won,4,net-30
+Q-1003,Acme Manufacturing,Steel Bracket,3500,10.10,USD,2026-04-09,won,2,50% upfront / net-30
+Q-1004,Acme Manufacturing,Mounting Plate 200x200,400,23.80,USD,2026-06-21,lost,0,net-30
+Q-1005,Globex Corp,Steel Bracket,500,11.50,USD,2026-03-01,lost,0,100% upfront
+Q-1006,Globex Corp,Steel Bracket,1500,10.90,USD,2026-05-12,won,3,net-15
+Q-1007,Initech,Steel Bracket,10000,9.60,USD,2026-02-14,won,8,net-45
+Q-1008,Initech,Aluminum Bracket,4000,11.70,USD,2026-02-14,won,5,net-45
+Q-1009,Umbrella Industries,Steel Bracket Heavy Duty,1200,14.60,USD,2026-07-03,won,2,net-30
+Q-1010,Umbrella Industries,Gear Housing,150,51.00,USD,2026-07-03,lost,0,net-30
+Q-1011,Stark Fabrication,Steel Bracket,800,11.80,USD,2026-08-19,lost,0,net-15
+Q-1012,Stark Fabrication,Cable Clamp,20000,1.55,USD,2026-08-19,won,6,net-30
+Q-1013,Wayne Components,Steel Pipe 2in x 6m,100,82.50,USD,2026-05-30,won,3,net-30
+Q-1014,Wayne Components,Hex Bolt M12,30000,1.08,USD,2026-09-04,won,5,net-30

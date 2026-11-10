@@ -1,0 +1,11 @@
+sku,product,material_cost,labor_cost,machinery_cost,currency,unit,lead_time_days,stock_on_hand,last_updated
+SB-100,Steel Bracket,4.20,1.80,0.90,USD,per piece,14,12000,2026-09-15
+SB-200,Steel Bracket Heavy Duty,6.10,2.40,1.30,USD,per piece,21,3500,2026-09-15
+AB-310,Aluminum Bracket,5.40,1.60,0.85,USD,per piece,10,8000,2026-09-02
+HB-050,Hex Bolt M8,0.28,0.06,0.04,USD,per piece,5,250000,2026-09-20
+HB-120,Hex Bolt M12,0.52,0.09,0.06,USD,per piece,5,180000,2026-09-20
+WS-020,Washer M8,0.05,0.01,0.01,USD,per piece,3,500000,2026-09-20
+MP-400,Mounting Plate 200x200,11.80,3.90,2.10,USD,per piece,18,1200,2026-08-28
+CL-015,Cable Clamp,0.74,0.20,0.11,USD,per piece,7,60000,2026-09-10
+SP-600,Steel Pipe 2in x 6m,38.00,9.50,4.20,USD,per piece,12,450,2026-09-05
+GR-080,Gear Housing,22.40,8.70,6.30,USD,per piece,28,300,2026-08-12
