@@ -1,0 +1,17 @@
+product,competitor,unit_price,currency,min_order_qty,observed_on,source
+Steel Bracket,SteelWorks Inc,10.50,USD,1000,2026-08-01,website quote
+Steel Bracket,BracketPro,9.80,USD,2500,2026-09-10,distributor price list
+Steel Bracket,MetalForm Ltd,12.00,USD,500,2026-07-15,sales rep email
+Steel Bracket,Northern Fab,11.25,USD,1000,2026-09-22,website quote
+Steel Bracket Heavy Duty,SteelWorks Inc,14.90,USD,1000,2026-08-01,website quote
+Steel Bracket Heavy Duty,BracketPro,13.75,USD,2000,2026-09-10,distributor price list
+Aluminum Bracket,AluCraft,12.60,USD,1000,2026-08-20,website quote
+Aluminum Bracket,BracketPro,11.90,USD,2500,2026-09-10,distributor price list
+Hex Bolt M8,FastenAll,0.62,USD,10000,2026-09-01,website quote
+Hex Bolt M8,BoltDepot,0.55,USD,20000,2026-09-18,distributor price list
+Hex Bolt M12,FastenAll,1.15,USD,10000,2026-09-01,website quote
+Mounting Plate 200x200,MetalForm Ltd,24.50,USD,200,2026-07-30,sales rep email
+Mounting Plate 200x200,Northern Fab,22.90,USD,500,2026-09-22,website quote
+Cable Clamp,FastenAll,1.65,USD,5000,2026-09-01,website quote
+Steel Pipe 2in x 6m,PipeSupply Co,84.00,USD,50,2026-08-14,distributor price list
+Gear Housing,MetalForm Ltd,52.00,USD,100,2026-07-30,sales rep email
