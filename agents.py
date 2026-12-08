@@ -43,6 +43,10 @@ load_dotenv()  # Load environment variables from .env file if present
 
 from pydantic import BaseModel, Field
 
+from google import genai
+
+client = genai.Client(http_options={"api_version": "v1beta"})
+
 
 # ---------------------------------------------------------------------------
 # LLM
@@ -145,6 +149,30 @@ def classify_rfp(email_text: str) -> tuple[bool, str]:
     raw = result["messages"][-1].content
     return "YES" in raw.upper(), raw
 
+
+#----------------------------------------------------------------------------
+def classify_rfp_decision(email_text: str) -> tuple[bool, str]:
+    """Returns a noul score along with a confidence score for the RFP classification decision."""
+    result = client.decisions.create(
+    model="gemini-decision-1",
+    input=f"{email_text}",
+    questions={
+        "is_RFP": {
+            "type": "noul",
+            "instructions": "Is the given email a Request for Quotation (RFP) or quote request?",
+            "criteria": {
+                "true_description": "The product itself is broken or faulty.",
+                "false_description": "Preference, sizing, shipping, or pricing complaint.",
+                },
+            },
+        },
+    )
+    answer = result.answers["is_RFP"]
+    print(f"P(yes)={answer.noul:.2f} confidence={answer.confidence:.2f}")
+    if answer.noul > 0.7:
+        return True, f"YES (confidence={answer.confidence:.2f})"
+    elif answer.noul < 0.3:
+        return False, f"NO (confidence={answer.confidence:.2f})"
 
 # ---------------------------------------------------------------------------
 # Step 2: Subagents, each wrapped as a single tool the manager agent can call.
@@ -296,7 +324,7 @@ def extract_step_records(messages: list) -> list[Dict[str, Any]]:
 def run_pricing_workflow(email_text: str) -> Dict[str, Any]:
     steps: list[Dict[str, Any]] = []
 
-    is_rfp, classifier_raw = classify_rfp(email_text)
+    is_rfp, classifier_raw = classify_rfp_decision(email_text)
     steps.append(
         {
             "agent_name": "classifier",
